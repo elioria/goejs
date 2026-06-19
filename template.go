@@ -84,7 +84,7 @@ func (t *Template) Execute(locals map[string]any) (string, error) {
 	root := newScope(nil)
 	ip.global = root
 	ip.installGlobals(root)
-	t.installRuntime(ip, root)
+	t.installRuntime(ip, root, locals)
 
 	// Expose locals: bare-name access via the `with`-style locals fallback, and
 	// as an explicit object under LocalsName.
@@ -118,7 +118,12 @@ func (t *Template) wrapErr(err error) error {
 }
 
 // installRuntime seeds __append, __escape, and include into the scope.
-func (t *Template) installRuntime(ip *interp, sc *scope) {
+// parentLocals are the locals of the executing template; include() merges them
+// under its explicit data argument so a partial inherits the parent context
+// (matching EJS, where include shares the caller's locals and the data argument
+// extends them). This is what lets nested partials reference shared values such
+// as helper namespaces without re-passing them at every include site.
+func (t *Template) installRuntime(ip *interp, sc *scope, parentLocals map[string]any) {
 	sc.declare("__append", nativeFn("__append", func(_ value, args []value) (value, error) {
 		if len(args) == 0 {
 			return undefined, nil
@@ -141,10 +146,17 @@ func (t *Template) installRuntime(ip *interp, sc *scope) {
 	}))
 	sc.declare("include", nativeFn("include", func(_ value, args []value) (value, error) {
 		name := toStr(arg(args, 0))
-		var data map[string]any
+		// Start from the parent's locals so partials inherit context, then
+		// overlay the explicit data argument (which takes precedence).
+		data := make(map[string]any, len(parentLocals)+4)
+		for k, v := range parentLocals {
+			data[k] = v
+		}
 		if len(args) > 1 {
 			if o, ok := args[1].(*object); ok {
-				data = objectToMap(o)
+				for k, v := range objectToMap(o) {
+					data[k] = v
+				}
 			}
 		}
 		out, err := t.renderInclude(name, data)
