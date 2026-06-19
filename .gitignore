@@ -1,0 +1,9 @@
+# Binaries
+/goejs
+/example/example
+*.exe
+
+# Test/coverage artifacts
+*.out
+*.test
+coverage.html
