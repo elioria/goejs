@@ -134,6 +134,10 @@ func (ip *interp) execStmt(s stmt, sc *scope) (signal, error) {
 		return signal{kind: sigBreak}, nil
 	case *continueStmt:
 		return signal{kind: sigContinue}, nil
+	case *switchStmt:
+		return ip.execSwitch(st, sc)
+	case *tryStmt:
+		return ip.execTry(st, sc)
 	case *throwStmt:
 		v, err := ip.eval(st.value, sc)
 		if err != nil {
@@ -143,6 +147,87 @@ func (ip *interp) execStmt(s stmt, sc *scope) (signal, error) {
 	default:
 		return signal{}, fmt.Errorf("goejs: unhandled statement %T", s)
 	}
+}
+
+// execSwitch matches the discriminant against each case with strict equality,
+// then falls through subsequent cases until a break (JS semantics). A default
+// clause runs when nothing matched, wherever it appears.
+func (ip *interp) execSwitch(st *switchStmt, sc *scope) (signal, error) {
+	d, err := ip.eval(st.disc, sc)
+	if err != nil {
+		return signal{}, err
+	}
+	body := newScope(sc) // one lexical scope for the whole case list
+	matched := -1
+	for i, c := range st.cases {
+		if c.test == nil {
+			continue
+		}
+		t, err := ip.eval(c.test, body)
+		if err != nil {
+			return signal{}, err
+		}
+		if strictEquals(d, t) {
+			matched = i
+			break
+		}
+	}
+	if matched < 0 {
+		for i, c := range st.cases {
+			if c.test == nil {
+				matched = i
+				break
+			}
+		}
+	}
+	if matched < 0 {
+		return signal{}, nil
+	}
+	for i := matched; i < len(st.cases); i++ {
+		sig, err := ip.execBlock(st.cases[i].body, body)
+		if err != nil {
+			return signal{}, err
+		}
+		if sig.kind == sigBreak {
+			return signal{}, nil
+		}
+		if sig.kind != sigNone {
+			return sig, nil
+		}
+	}
+	return signal{}, nil
+}
+
+// execTry runs try/catch/finally. Any interpreter error is catchable: thrown
+// values surface as-is, other runtime errors are wrapped as Error objects.
+func (ip *interp) execTry(st *tryStmt, sc *scope) (signal, error) {
+	sig, err := ip.execStmt(st.block, newScope(sc))
+	if err != nil && st.handler != nil {
+		var caught value
+		if th, ok := err.(thrown); ok {
+			caught = th.val
+		} else {
+			eo := newObject()
+			eo.set("name", "Error")
+			eo.set("message", err.Error())
+			caught = eo
+		}
+		csc := newScope(sc)
+		if st.param != "" {
+			csc.declare(st.param, caught)
+		}
+		sig, err = ip.execStmt(st.handler, csc)
+	}
+	if st.finalizer != nil {
+		fsig, ferr := ip.execStmt(st.finalizer, newScope(sc))
+		if ferr != nil {
+			return signal{}, ferr
+		}
+		if fsig.kind != sigNone {
+			return fsig, nil
+		}
+	}
+	return sig, err
 }
 
 func (ip *interp) execWhile(st *whileStmt, sc *scope) (signal, error) {

@@ -151,11 +151,14 @@ func applyWhitespaceControl(segs []segment, opts *Options) {
 		if s.mode == segText {
 			continue
 		}
+		// EJS semantics: <%_ strips only spaces/tabs before the tag (the
+		// preceding newline survives); _%> strips spaces/tabs plus at most one
+		// newline after the tag.
 		if s.slurpBefore && idx > 0 && segs[idx-1].mode == segText {
-			segs[idx-1].text = strings.TrimRight(segs[idx-1].text, " \t\r\n")
+			segs[idx-1].text = strings.TrimRight(segs[idx-1].text, " \t")
 		}
 		if s.slurpAfter && idx+1 < len(segs) && segs[idx+1].mode == segText {
-			segs[idx+1].text = strings.TrimLeft(segs[idx+1].text, " \t\r\n")
+			segs[idx+1].text = trimOneNewline(strings.TrimLeft(segs[idx+1].text, " \t"))
 		}
 		if s.trimNewline && idx+1 < len(segs) && segs[idx+1].mode == segText {
 			segs[idx+1].text = trimOneNewline(segs[idx+1].text)

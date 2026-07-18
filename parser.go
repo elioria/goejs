@@ -148,6 +148,10 @@ func (p *jsParser) parseStatement() (stmt, error) {
 			return &continueStmt{node: nd(t)}, nil
 		case "throw":
 			return p.parseThrow()
+		case "switch":
+			return p.parseSwitch()
+		case "try":
+			return p.parseTry()
 		}
 	}
 	// expression statement
@@ -401,6 +405,96 @@ func (p *jsParser) parseThrow() (stmt, error) {
 	}
 	p.eatPunct(";")
 	return &throwStmt{node: nd(kw), value: val}, nil
+}
+
+func (p *jsParser) parseSwitch() (stmt, error) {
+	kw := p.next() // switch
+	if err := p.expectPunct("("); err != nil {
+		return nil, err
+	}
+	disc, err := p.parseExpression()
+	if err != nil {
+		return nil, err
+	}
+	if err := p.expectPunct(")"); err != nil {
+		return nil, err
+	}
+	if err := p.expectPunct("{"); err != nil {
+		return nil, err
+	}
+	var cases []switchCase
+	for !p.isPunct("}") && !p.atEOF() {
+		var test expr
+		switch {
+		case p.isKeyword("case"):
+			p.next()
+			test, err = p.parseExpression()
+			if err != nil {
+				return nil, err
+			}
+		case p.isKeyword("default"):
+			p.next()
+		default:
+			t := p.cur()
+			return nil, &SyntaxError{Msg: "expected case or default, got " + t.val, Line: t.line, Col: t.col}
+		}
+		if err := p.expectPunct(":"); err != nil {
+			return nil, err
+		}
+		var body []stmt
+		for !p.isPunct("}") && !p.isKeyword("case") && !p.isKeyword("default") && !p.atEOF() {
+			s, err := p.parseStatement()
+			if err != nil {
+				return nil, err
+			}
+			if s != nil {
+				body = append(body, s)
+			}
+		}
+		cases = append(cases, switchCase{test: test, body: body})
+	}
+	if err := p.expectPunct("}"); err != nil {
+		return nil, err
+	}
+	return &switchStmt{node: nd(kw), disc: disc, cases: cases}, nil
+}
+
+func (p *jsParser) parseTry() (stmt, error) {
+	kw := p.next() // try
+	block, err := p.parseBlock()
+	if err != nil {
+		return nil, err
+	}
+	st := &tryStmt{node: nd(kw), block: block}
+	if p.isKeyword("catch") {
+		p.next()
+		if p.eatPunct("(") {
+			nameTok := p.cur()
+			if nameTok.typ != tIdent {
+				return nil, &SyntaxError{Msg: "expected catch parameter name, got " + nameTok.val, Line: nameTok.line, Col: nameTok.col}
+			}
+			p.next()
+			st.param = nameTok.val
+			if err := p.expectPunct(")"); err != nil {
+				return nil, err
+			}
+		}
+		st.handler, err = p.parseBlock()
+		if err != nil {
+			return nil, err
+		}
+	}
+	if p.isKeyword("finally") {
+		p.next()
+		st.finalizer, err = p.parseBlock()
+		if err != nil {
+			return nil, err
+		}
+	}
+	if st.handler == nil && st.finalizer == nil {
+		return nil, &SyntaxError{Msg: "try requires catch or finally", Line: kw.line, Col: kw.col}
+	}
+	return st, nil
 }
 
 func (p *jsParser) parseFuncDecl() (stmt, error) {

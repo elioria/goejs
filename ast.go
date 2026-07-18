@@ -305,6 +305,30 @@ type throwStmt struct {
 	value expr
 }
 
+// switchStmt: switch (disc) { case …: … default: … }.
+type switchStmt struct {
+	stmtMarker
+	node
+	disc  expr
+	cases []switchCase
+}
+
+// switchCase is one case (or default when test is nil) clause.
+type switchCase struct {
+	test expr // nil => default
+	body []stmt
+}
+
+// tryStmt: try block catch (param) handler finally finalizer.
+type tryStmt struct {
+	stmtMarker
+	node
+	block     stmt   // the try block
+	param     string // catch binding name; "" when omitted
+	handler   stmt   // may be nil (try/finally)
+	finalizer stmt   // may be nil
+}
+
 // emptyStmt is a lone ";".
 type emptyStmt struct{ stmtMarker; node }
 
